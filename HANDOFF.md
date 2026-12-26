@@ -1,8 +1,8 @@
 # Sleipnir 项目交接单
 
 ## 当前阶段
-- **当前切片**：Slice 1B：离线回放 + 演练空驱动 + 首个闭环 Demo
-- **当前状态**：Slice 1B 代码已编写，待本地 pytest 与可视化验真
+- **当前切片**：Slice 2A：Windows 真实视觉感知 + 底层键鼠驱动 + DPI 实机校准
+- **当前状态**：Slice 2A 代码已编写，待本地 pytest 与实机 DPI 校准验收
 - **运行环境**：Windows + Conda `Sleipnir` (Python 3.11) + RTX 3060 Laptop 6GB
 
 ## 已完成
@@ -20,16 +20,22 @@
   - `capabilities/input_dryrun/`：`deps.txt`、`__init__.py`、`driver.py`（`DryRunInputPort`、`annotate_frame`、`write_image_png`，全部基于 `imdecode`/`imencode` 规避中文路径）
   - `targets/__init__.py`、`targets/demo_replay/`：`manifest.yaml`、`config.yaml`、`app.py`（`generate_sample_frames`、`run_demo`、命令行入口，闭环串联锁/视口/安全/黑匣子/回放检测/空驱动）
   - 集成测试：`tests/test_slice1b_replay.py`（端到端误差与 click、release_all 审计、黑匣子落盘 PNG 标注像素、ROI 坐标还原等）
+- Slice 2A（仅新增能力包与校准工具，未修改 `contracts.py` 与 `core/`，未提前实现 `sense_yolo`/`runner_hybrid`/`torchlight2`）：
+  - `capabilities/sense_cv/`：`deps.txt`（opencv-python、numpy、dxcam、mss）、`__init__.py`、`window.py`（`find_window_client_rect` / `WindowNotFoundError`，GetClientRect + ClientToScreen 纯客户区）、`capture.py`（`ScreenFrameSource`：dxcam 主后端 BGR、静态帧缓存复用、首帧失败回退 mss、logical_size 缩放、可注入 grabber）、`template.py`（`TemplateDetector`：TM_CCOEFF_NORMED + 贪心 NMS + ROI 坐标还原）
+  - `capabilities/input_win32/`：`deps.txt`（纯标准库 ctypes）、`__init__.py`、`driver.py`（`Win32InputPort` / `InputEvent`：Viewport 换算、SendInput 虚拟桌面 [0,65535] 绝对坐标、MapVirtualKeyW 扫描码、按下状态集合与可重复 `release_all()`、可注入 sender）
+  - `tools/calibrate_win32.py`：抓 1 帧打印 DPI 状态/匹配窗口标题/物理客户区 Rect/截屏耗时/是否全黑并保存 `debug/calibrate_capture.png`；`--test-move` 仅移动 (640,360) 与 (200,150) 并回读 GetCursorPos 像素误差，全程挂 SafetyGuard F12 急停，绝不点击
+  - 离线单测：`tests/test_sense_cv.py`、`tests/test_input_win32.py`（零真实截屏、零真实 SendInput）
 
 ## 正在进行
-- 待本地 Conda `Sleipnir` 环境执行 `conda run -n Sleipnir pytest -q` 与可视化验真
+- 待本地 Conda `Sleipnir` 环境执行 `conda run -n Sleipnir pytest -q` 与实机 DPI 校准验收
 
 ## 下一步
-- 运行 `pytest -q`（含 `tests/test_boundaries.py` 与 `tests/test_slice1b_replay.py`）确认全绿
-- 运行 `python -m targets.demo_replay.app`（或 `python targets/demo_replay/app.py`），打开 `runs/demo_replay/` 下落盘目录检查 `summary.json` 与 3 张标注 PNG 的绿框、红色十字准星、左上角文字
-- Slice 1B 验真通过后提交变更，再进入 Slice 2 真实视觉与输入能力
+- 本地执行 `conda run -n Sleipnir pytest -q`（含 `tests/test_boundaries.py` 门禁）确认全绿
+- 实机截屏校准（不移动鼠标）：`conda run -n Sleipnir python tools/calibrate_win32.py --backend dxcam`，检查 `debug/calibrate_capture.png` 非全黑且物理客户区正确
+- 需要 DPI 移动校验时：`conda run -n Sleipnir python tools/calibrate_win32.py --title <窗口关键词> --test-move`，确认两个参考点像素误差接近 0 且 F12 可急停
+- Slice 2A 验收通过后进入 Slice 2B（`sense_yolo`、`runner_hybrid`）
 
 ## 暂缓记录（不要现在做）
-- 暂不实现 `sense_cv`、`sense_yolo`、`input_win32`、`runner_hybrid` 等 Slice 2 能力
+- 暂不实现 `sense_yolo`、`runner_hybrid` 与 `targets/torchlight2/`
 - 暂不实现 `sense_uia`、`sense_adb`、`sense_uvc`、`input_hid`
 - 暂不安装 `ultralytics` / `PyTorch` 训练依赖
