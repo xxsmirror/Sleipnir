@@ -1,8 +1,8 @@
 # Sleipnir 项目交接单
 
 ## 当前阶段
-- **当前切片**：Slice 4：单目标裁剪独立交付器（底座 v1.0.0 封板前最后一块）
-- **当前状态**：Slice 4 独立交付器已编写，待本地 pytest 与实机导出验真，准备封板底座 v1.0.0
+- **当前切片**：Slice 3A：离线采图去重与 YOLO 滚雪球预标注工具链
+- **当前状态**：Slice 3A 采图与预标注工具已编写，待本地 pytest 验真与首次实机采图
 - **运行环境**：Windows + Conda `Sleipnir` (Python 3.11) + RTX 3060 Laptop 6GB
 
 ## 已完成
@@ -39,16 +39,20 @@
     - `verify_export(output_dir, target_name)`：校验必需文件/目录存在、未混入 `tools/`、`tests/`、`runs/`、`debug/`、`docs/`、未声明能力包与其他目标；在 `cwd=output_dir`、`PYTHONPATH` 仅指向 `output_dir` 的隔离子进程中导入 `contracts`、`core.manifest`、声明能力包与 `targets.<target_name>.app`，失败抛 `ExportError` 并附带 stderr
     - CLI：`python -m tools.exporter <target_name> --out <dir> [--overwrite] [--no-verify]`，成功打印导出目录、包含能力包与依赖列表
   - `tests/test_exporter.py`：`test_export_demo_replay_standalone`（导出 demo_replay 后校验必需项存在、未声明能力包与 `tools/`/`tests/` 不存在、requirements 仅含 `pyyaml`/`opencv-python`/`numpy` 且不含 `dxcam`/`mss`/`onnxruntime`，并在导出目录内隔离运行 `python run.py` 成功生成 `runs/demo_replay/...` 黑匣子 `summary.json` 与 3 张 PNG）、`test_export_minimal_no_cv_deps`（构造只声明 `input_win32` 的模拟仓库，导出 requirements 只含 `pyyaml`）、`test_export_error_guards`（目标不存在、非空目录未开 overwrite、output_dir 为 repo_root 或其父目录均抛 `ExportError` 且不破坏仓库）
+- Slice 3A（仅新增 `tools/dataset/` 与 `tests/test_dataset_tools.py` 并更新本交接单，未修改 `contracts.py`、`core/`、`capabilities/`、`targets/` 现有代码，未引入 torch/ultralytics，未执行 pip/git）：
+  - `tools/dataset/__init__.py`（包标记）、`tools/dataset/collector.py`（`frame_diff_score` 灰度缩放平均绝对像素差归一化 [0,1]；`collect_frames` 首帧必存、后续差异 >= 阈值才存 PNG、每轮 `safety.check()` 支持 F12 急停、捕获 `SafetyStopError`/`StopIteration` 优雅收尾、finally 必调 `frame_source.close()`；CLI `python -m tools.dataset.collector --title/--out/--max-frames/--interval-ms/--diff-threshold/--backend`，不传 `--title` 截主屏、逻辑尺寸 1280x720）
+  - `tools/dataset/autolabel.py`（`detection_to_yolo_line` 输出 `<class_id> <cx> <cy> <w> <h>` 6 位小数且截断 [0,1]；`prelabel_directory` 生成 `classes.txt`/`labels/`/`uncertain/`，置信度 >= low 且类别命中写入 labels，落在 [low, high) 的疑难框把原图与 txt 一并捞取到 uncertain/，返回四项统计；CLI `python -m tools.dataset.autolabel --images/--model/--classes/--out/--low/--high`，内部调用 `YoloOnnxDetector` 且 `conf_threshold` 对齐 `--low`）
+  - 离线单测 `tests/test_dataset_tools.py`：手算验证 `frame_diff_score`（同图 0.0、黑白 1.0、中灰 128/255）、假帧源 + 空 sleeper 测试 5 帧含 2 重复帧只落盘 3 张 PNG、`SafetyStopError` 中途打断正常返回且调用 `close()`、手算 `detection_to_yolo_line` 得 `"2 0.200000 0.200000 0.200000 0.200000"`、假检测器验证 `prelabel_directory` 三图（0.85 高置信 / 0.40 疑难 / 无目标）时 `classes.txt`、labels 与 uncertain/ 仅含图2
 
 ## 正在进行
-- Slice 4 独立交付器已编写，待本地 Conda `Sleipnir` 环境执行 `pytest -q`（含 `tests/test_boundaries.py` 门禁）与实机导出验真
+- Slice 3A 采图与预标注工具已编写，待本地 Conda `Sleipnir` 环境执行 `pytest -q`（含 `tests/test_boundaries.py` 门禁）与首次实机采图
 
 ## 下一步
-- 本地执行 `conda run -n Sleipnir pytest -q --basetemp runs/pytest_tmp_s4 -p no:cacheprovider` 确认全绿（含 `tests/test_boundaries.py` 门禁）
-- 实机执行 `conda run -n Sleipnir python -m tools.exporter demo_replay --out runs/dist_demo` 验真导出目录可独立 `python run.py` 通过离线冒烟
-- 验收通过后提交 Slice 4，封板 Sleipnir 底座 v1.0.0
+- 本地执行 `conda run --no-capture-output -n Sleipnir pytest -q --basetemp runs/pytest_tmp_s3a -p no:cacheprovider` 确认全绿（含 `tests/test_boundaries.py` 门禁）
+- 实机在《火炬之光2》1280×720 窗口化下执行 `python -m tools.dataset.collector --title 火炬之光 --out runs/torchlight2/raw_frames`，验证 F12 急停与去重落盘
+- 首次挂 ONNX 权重后用 `python -m tools.dataset.autolabel --images ... --model ... --classes ... --out ...` 抄出疑难帧复核，再进入 `targets/torchlight2/` 业务切片
 
 ## 暂缓记录（不要现在做）
-- 暂不实现 `targets/torchlight2/` 业务与 `tools/dataset/`
+- 暂不实现 `targets/torchlight2/` 业务
 - 暂不实现 `sense_uia`、`sense_adb`、`sense_uvc`、`input_hid`、`runner_pipeline`
 - 暂不安装 `ultralytics` / `PyTorch` 训练依赖，不下载或提交任何 `.onnx` 权重文件
