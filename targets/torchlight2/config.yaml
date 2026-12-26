@@ -19,6 +19,10 @@ minimap_player_mask_radius: 10
 minimap_ring_margin: 3
 minimap_floor_min_value: 90
 minimap_floor_max_saturation: 90
+# 前沿探索（迷雾磁铁）：近圈可行走 + 远圈未揭示迷雾加分
+frontier_split_radius: 34
+fog_max_v: 60
+frontier_weight: 0.8
 move_origin: [640, 360]
 move_click_radius: 160
 stuck_shift_px: 1.2

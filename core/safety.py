@@ -12,7 +12,7 @@ from contracts import InputPort
 
 logger = logging.getLogger(__name__)
 
-KILL_SWITCH_VK_F12 = 0x7B
+KILL_SWITCH_VK_F9 = 0x78
 _KEY_DOWN_MASK = 0x8000
 
 
@@ -21,14 +21,14 @@ class SafetyStopError(RuntimeError):
 
 
 def default_kill_switch_checker() -> bool:
-    """检测 F12 急停热键是否被按下；非 Windows 平台恒返回 False。"""
+    """检测 F9 急停热键是否被按下；非 Windows 平台恒返回 False。"""
     if sys.platform != "win32":
         return False
     try:
         user32 = ctypes.windll.user32
         user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
         user32.GetAsyncKeyState.restype = ctypes.c_short
-        state = user32.GetAsyncKeyState(KILL_SWITCH_VK_F12)
+        state = user32.GetAsyncKeyState(KILL_SWITCH_VK_F9)
     except (AttributeError, OSError, ctypes.ArgumentError):
         return False
     return bool(state & _KEY_DOWN_MASK)
@@ -88,7 +88,7 @@ class SafetyGuard:
     def _trigger_reason(self) -> str | None:
         try:
             if self._kill_switch_checker():
-                return "急停热键 F12 被按下"
+                return "急停热键 F9 被按下"
         except Exception as exc:  # 热键检测失败按已触发处理，保守停机
             logger.warning("急停热键检测异常（%s），按已触发处理以保证安全", exc)
             return f"急停热键检测异常：{exc}"

@@ -217,6 +217,37 @@ def test_pick_right_sector_and_unstuck_escape(tmp_path: Path) -> None:
     assert any(record.action == "click" for record in port.all_records)
 
 
+def _make_frontier_frame(cfg: dict[str, Any]) -> np.ndarray:
+    """左扇区近远全亮（旧房间）、右扇区近亮远暗雾（迷雾走廊）、上方扇区全暗（墙）。"""
+    frame = np.zeros((_FRAME_H, _FRAME_W, 3), dtype=np.uint8)  # 全黑 = 暗雾/墙
+    center_x, center_y = cfg["minimap_center"]
+    inner, player = cfg["minimap_inner_radius"], cfg["minimap_player_mask_radius"]
+    ring_margin, split = cfg["minimap_ring_margin"], cfg["frontier_split_radius"]
+    ys, xs = np.indices((_FRAME_H, _FRAME_W), dtype=np.float32)
+    radius = np.sqrt((xs - center_x) ** 2 + (ys - center_y) ** 2)
+    angle = np.arctan2(ys - center_y, xs - center_x)
+    angle = np.where(angle < 0.0, angle + 2.0 * np.pi, angle)
+    sector_ids = np.floor(angle / (2.0 * np.pi / cfg["sector_count"])).astype(int)
+    annulus = (radius >= player + 1) & (radius <= inner - ring_margin - 1)
+    frame[annulus & (sector_ids == 6)] = (150, 150, 150)
+    frame[annulus & (sector_ids == 0) & (radius < split)] = (150, 150, 150)
+    return frame
+
+
+def test_frontier_scoring_prefers_near_bright_far_fog() -> None:
+    cfg = _load_cfg()
+    analyzer = MinimapAnalyzer(cfg)
+    mm = analyzer.crop_minimap(_make_frame(_make_frontier_frame(cfg)))
+    scores = analyzer.score_sectors(mm)
+    right, left = scores[0], scores[6]
+    top = max(scores[8], scores[9], scores[10])
+    assert right > left > top
+    assert top == 0.0
+    assert right > 1.0  # 右侧获得前沿迷雾加分，超过普通已探索扇区
+    sector, _target, _scores = analyzer.pick_move_target(mm, None, {})
+    assert sector == 0
+
+
 def _write_synthetic_game_frames(frames_dir: Path, cfg: dict[str, Any], count: int) -> Path:
     frames_dir.mkdir(parents=True, exist_ok=True)
     base = _make_healthy_floor_frame(cfg)

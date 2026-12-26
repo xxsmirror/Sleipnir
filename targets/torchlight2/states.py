@@ -27,6 +27,7 @@ def _init_state_data(data: dict[str, Any], analyzer: MinimapAnalyzer) -> None:
         "last_potion_ms": None, "mm": None, "last_actions": [], "dry_run": False,
         "minimap_center": Point(x=analyzer.center[0], y=analyzer.center[1]),
         "minimap_inner_radius": analyzer.inner_radius,
+        "minimap_frontier_radius": analyzer.frontier_split_radius,
         "minimap_player_mask_radius": analyzer.player_mask_radius,
         "move_origin": analyzer.move_origin,
     }
@@ -191,6 +192,11 @@ def draw_torchlight_debug(
         inner = state_data.get("minimap_inner_radius")
         if inner is not None:
             cv2.circle(canvas, (cx, cy), int(inner), (0, 255, 255), 1)
+        frontier = state_data.get("minimap_frontier_radius")
+        if frontier is not None:
+            radius = int(frontier)
+            for step in range(0, 360, 30):  # 细黄虚线圆环：标出近远圈切分半径
+                cv2.ellipse(canvas, (cx, cy), (radius, radius), 0, step, step + 15, (0, 255, 255), 1)
         player = state_data.get("minimap_player_mask_radius")
         if player is not None:
             cv2.circle(canvas, (cx, cy), int(player), (0, 200, 0), 1)

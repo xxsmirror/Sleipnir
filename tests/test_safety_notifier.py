@@ -210,13 +210,13 @@ def test_notify_sends_payload_and_returns_true() -> None:
         sender=_fake_sender(calls),
     )
 
-    ok = notifier.notify("急停", "F12 被按下", {"target": "torchlight2"})
+    ok = notifier.notify("急停", "F9 被按下", {"target": "torchlight2"})
 
     assert ok is True
     assert calls == [
         (
             "https://example.invalid/hook",
-            {"title": "急停", "message": "F12 被按下", "extra": {"target": "torchlight2"}},
+            {"title": "急停", "message": "F9 被按下", "extra": {"target": "torchlight2"}},
             2.5,
         )
     ]

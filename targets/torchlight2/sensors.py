@@ -131,6 +131,9 @@ class MinimapAnalyzer:
         self.heading_bonus = float(cfg["heading_inertia_bonus"])
         self.floor_min_value = int(cfg["minimap_floor_min_value"])
         self.floor_max_saturation = int(cfg["minimap_floor_max_saturation"])
+        self.frontier_split_radius = int(cfg.get("frontier_split_radius", 34))
+        self.fog_max_v = int(cfg.get("fog_max_v", 60))
+        self.frontier_weight = float(cfg.get("frontier_weight", 0.8))
         self.breadcrumb_cell_px = int(cfg["breadcrumb_cell_px"])
         self.breadcrumb_penalty = float(cfg["breadcrumb_penalty"])
         self.backtrack_penalty = float(cfg["backtrack_penalty"])
@@ -141,6 +144,8 @@ class MinimapAnalyzer:
         non_negative = (self.player_mask_radius, self.ring_margin, *self.probe_distances)
         if any(value <= 0 for value in positive) or any(value < 0 for value in non_negative):
             raise ValueError("config 中半径/扇区数/点击半径须为正整数，掩膜半径与环形边距须为非负整数")
+        if not (self.player_mask_radius < self.frontier_split_radius <= self.inner_radius):
+            raise ValueError("frontier_split_radius 必须满足 player_mask_radius < split <= inner_radius")
 
         self.side = self.inner_radius * 2
         ys, xs = np.indices((self.side, self.side), dtype=np.float32)
@@ -157,6 +162,11 @@ class MinimapAnalyzer:
             self._valid_mask & (sectors == index) for index in range(self.sector_count)
         ]
         self._sector_totals = [int(np.count_nonzero(mask)) for mask in self._sector_masks]
+        inner_ring = radius < float(self.frontier_split_radius)
+        self._sector_inner_masks = [mask & inner_ring for mask in self._sector_masks]
+        self._sector_outer_masks = [mask & ~inner_ring for mask in self._sector_masks]
+        self._sector_inner_totals = [int(np.count_nonzero(m)) for m in self._sector_inner_masks]
+        self._sector_outer_totals = [int(np.count_nonzero(m)) for m in self._sector_outer_masks]
 
     def crop_minimap(self, frame: Frame) -> np.ndarray:
         """按配置裁出小地图正方形区域并应用环形掩膜（去外框圆环与中心角色图标）。"""
@@ -212,18 +222,22 @@ class MinimapAnalyzer:
         return np.ascontiguousarray(windowed, dtype=np.float32)
 
     def score_sectors(self, mm_bgr: np.ndarray) -> list[float]:
-        """按扇区统计已探索可通行地板像素占比，返回长度 sector_count 的 [0,1] 分数。"""
+        """按“近亮远暗”前沿公式给每个扇区打分（可超过 1.0）：
+        0.5*近圈可通行 + 0.5*整扇区可通行 + 近圈可通行*远圈迷雾占比*frontier_weight。
+        """
         mm = _validate_bgr(mm_bgr, "score_sectors")
         if mm.shape[:2] != (self.side, self.side):
             raise ValueError(
                 f"score_sectors 需要 {self.side}x{self.side} 小地图，实际为 {mm.shape[:2]}"
             )
         hsv = cv2.cvtColor(mm, cv2.COLOR_BGR2HSV)
+        value = hsv[:, :, 2]
         floor_mask = (
             self._valid_mask
-            & (hsv[:, :, 2] >= self.floor_min_value)
+            & (value >= self.floor_min_value)
             & (hsv[:, :, 1] <= self.floor_max_saturation)
         )
+        fog_mask = self._valid_mask & (value < self.fog_max_v)
         scores: list[float] = []
         for index in range(self.sector_count):
             total = self._sector_totals[index]
@@ -231,7 +245,23 @@ class MinimapAnalyzer:
                 scores.append(0.0)
                 continue
             hit = int(np.count_nonzero(floor_mask & self._sector_masks[index]))
-            scores.append(min(1.0, hit / total))
+            walkable_all = min(1.0, hit / total)
+            inner_total = self._sector_inner_totals[index]
+            walkable_inner = 0.0
+            if inner_total > 0:
+                inner_hit = int(np.count_nonzero(floor_mask & self._sector_inner_masks[index]))
+                walkable_inner = min(1.0, inner_hit / inner_total)
+            outer_total = self._sector_outer_totals[index]
+            fog_outer = 0.0
+            if outer_total > 0:
+                fog_hit = int(np.count_nonzero(fog_mask & self._sector_outer_masks[index]))
+                fog_outer = min(1.0, fog_hit / outer_total)
+            score = (
+                0.5 * walkable_inner
+                + 0.5 * walkable_all
+                + walkable_inner * fog_outer * self.frontier_weight
+            )
+            scores.append(score)
         return scores
 
     def pick_move_target(

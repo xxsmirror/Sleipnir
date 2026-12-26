@@ -86,11 +86,11 @@ def _countdown(seconds: float, safety: SafetyGuard, port: InputPort, sleeper: Ca
     """live 启动前打印倒计时并每秒检查急停；返回 False 表示被急停中止。"""
     total = max(1, int(round(seconds)))
     for remaining in range(total, 0, -1):
-        print(f"[live] {remaining} 秒后开始，按 F12 可中止...", flush=True)
+        print(f"[live] {remaining} 秒后开始，按 F9 可中止...", flush=True)
         try:
             safety.check(port)
         except SafetyStopError:
-            logger.error("倒计时期间触发安全停机（F12），已中止启动")
+            logger.error("倒计时期间触发安全停机（F9），已中止启动")
             return False
         if remaining > 1:
             sleeper(1.0)
