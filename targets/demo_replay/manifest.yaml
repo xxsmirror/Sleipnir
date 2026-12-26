@@ -1,0 +1,7 @@
+name: demo_replay
+version: "0.1.0"
+exclusive_desktop: false
+logical_size: [1280, 720]
+requires:
+  - sense_replay
+  - input_dryrun

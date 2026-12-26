@@ -1,0 +1,7 @@
+label: red_box
+# 纯红方块 (BGR = 0, 0, 255) 的识别阈值
+lower_bgr: [0, 0, 200]
+upper_bgr: [60, 60, 255]
+min_area: 100
+blackbox_capacity: 10
+output_dir: runs/demo_replay
