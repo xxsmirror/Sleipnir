@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -20,10 +22,11 @@ from capabilities.input_win32 import Win32InputPort
 from capabilities.runner_hybrid import HybridRunner
 from capabilities.sense_cv import ScreenFrameSource
 from capabilities.sense_replay import ReplayFrameSource
+from contracts import Frame, FrameSource, InputPort
 from core.blackbox import Blackbox
 from core.lock import DesktopLock
 from core.manifest import load_manifest
-from core.safety import SafetyGuard
+from core.safety import SafetyGuard, SafetyStopError
 from core.viewport import Viewport
 from targets.torchlight2.sensors import MinimapAnalyzer
 from targets.torchlight2.states import build_explore_states, draw_torchlight_debug
@@ -59,34 +62,65 @@ def _resolve_output(cfg: dict[str, Any], output_dir: Path | None) -> Path:
     return configured if configured.is_absolute() else _ROOT_DIR / configured
 
 
+class _PacedSource:
+    """live 节流帧源：首帧直出，之后每次抓帧前按间隔休眠。"""
+
+    def __init__(
+        self, inner: FrameSource, interval_sec: float, sleeper: Callable[[float], None]
+    ) -> None:
+        self._inner, self._interval_sec = inner, interval_sec
+        self._sleeper, self._started = sleeper, False
+
+    def grab(self) -> Frame:
+        if self._started and self._interval_sec > 0:
+            self._sleeper(self._interval_sec)
+        frame = self._inner.grab()
+        self._started = True
+        return frame
+
+    def close(self) -> None:
+        self._inner.close()
+
+
+def _countdown(seconds: float, safety: SafetyGuard, port: InputPort, sleeper: Callable[[float], None]) -> bool:
+    """live 启动前打印倒计时并每秒检查急停；返回 False 表示被急停中止。"""
+    total = max(1, int(round(seconds)))
+    for remaining in range(total, 0, -1):
+        print(f"[live] {remaining} 秒后开始，按 F12 可中止...", flush=True)
+        try:
+            safety.check(port)
+        except SafetyStopError:
+            logger.error("倒计时期间触发安全停机（F12），已中止启动")
+            return False
+        if remaining > 1:
+            sleeper(1.0)
+    return True
+
+
 def run_torchlight2(
-    mode: str = "dryrun",
-    frames_dir: Path | None = None,
-    title: str | None = None,
-    max_ticks: int | None = None,
-    output_dir: Path | None = None,
+    mode: str = "dryrun", frames_dir: Path | None = None, title: str | None = None,
+    max_ticks: int | None = None, output_dir: Path | None = None,
+    sleeper: Callable[[float], None] | None = None,
 ) -> Path:
     """按模式运行《火炬之光2》探索闭环，返回黑匣子实际落盘目录。"""
     if mode not in ("dryrun", "live"):
         raise ValueError(f"mode 只支持 'dryrun' 或 'live'，实际为 {mode!r}")
-    manifest = load_manifest(
-        _TARGET_DIR / "manifest.yaml",
-        capabilities_dir=_ROOT_DIR / "capabilities",
-    )
+    manifest = load_manifest(_TARGET_DIR / "manifest.yaml", capabilities_dir=_ROOT_DIR / "capabilities")
     cfg = _load_config()
     base_output = _resolve_output(cfg, output_dir)
     base_output.mkdir(parents=True, exist_ok=True)
     capacity = _require(cfg, "blackbox_capacity")
     if type(capacity) is not int or capacity <= 0:
         raise ValueError(f"blackbox_capacity 必须是正整数，实际为 {capacity!r}")
+    sleep_fn = sleeper or time.sleep
+    start_delay_sec = float(_require(cfg, "start_delay_sec"))
+    tick_interval_ms = _require(cfg, "tick_interval_ms")
+    if start_delay_sec < 0 or type(tick_interval_ms) is not int or tick_interval_ms < 0:
+        raise ValueError("config 中 start_delay_sec 须 >= 0，tick_interval_ms 须为非负整数")
 
     analyzer = MinimapAnalyzer(cfg)
     states = build_explore_states(cfg, analyzer)
-    blackbox = Blackbox(
-        capacity=capacity,
-        dump_dir=base_output,
-        image_writer=write_image_png,
-    )
+    blackbox = Blackbox(capacity=capacity, dump_dir=base_output, image_writer=write_image_png)
     safety = SafetyGuard()
 
     if mode == "dryrun":
@@ -94,21 +128,20 @@ def run_torchlight2(
         frame_root = _DEFAULT_FRAMES_DIR if frames_dir is None else Path(frames_dir)
         if not frame_root.is_absolute():
             frame_root = _ROOT_DIR / frame_root
-        source = ReplayFrameSource(frame_root, loop=False)
+        source: FrameSource = ReplayFrameSource(frame_root, loop=False)
         port = DryRunInputPort()
     else:
         exclusive = manifest.exclusive_desktop
         window_title = title or str(_require(cfg, "window_title"))
-        source = ScreenFrameSource(
-            window_title=window_title,
-            logical_size=manifest.logical_size,
+        screen_source = ScreenFrameSource(
+            window_title=window_title, logical_size=manifest.logical_size,
             backend=str(_require(cfg, "capture_backend")),
         )
-        viewport = Viewport(
-            logical_size=manifest.logical_size,
-            physical_rect=source.physical_rect,
-        )
+        viewport = Viewport(logical_size=manifest.logical_size, physical_rect=screen_source.physical_rect)
         port = Win32InputPort(viewport=viewport)
+        source = screen_source
+        if tick_interval_ms > 0:
+            source = _PacedSource(screen_source, tick_interval_ms / 1000.0, sleep_fn)
 
     runner = HybridRunner(
         initial_state="explore",
@@ -118,22 +151,23 @@ def run_torchlight2(
         input_port=port,
         safety=safety,
         blackbox=blackbox,
-        frame_annotator=lambda frame, dets, acts: draw_torchlight_debug(
-            frame, dets, acts, runner.state_data
+        frame_annotator=lambda frame, dets, _acts: draw_torchlight_debug(
+            frame, dets, runner.state_data.get("last_actions", []), runner.state_data
         ),
     )
-    lock = DesktopLock(
-        base_output / "desktop.lock",
-        target_name=manifest.name,
-        exclusive_desktop=exclusive,
-    )
+    runner.state_data["dry_run"] = mode == "dryrun"
+    lock = DesktopLock(base_output / "desktop.lock", target_name=manifest.name, exclusive_desktop=exclusive)
     with lock:
+        if mode == "live" and start_delay_sec > 0:
+            if not _countdown(start_delay_sec, safety, port, sleep_fn):
+                port.release_all()
+                dump_path = blackbox.dump("safety_stop")
+                logger.error("倒计时期间被急停中止，黑匣子已落盘：%s", dump_path)
+                return dump_path
         exit_reason = runner.run(max_ticks=max_ticks)
     reason = "dryrun_complete" if mode == "dryrun" else f"live_{exit_reason}"
     dump_path = blackbox.dump(reason)
-    logger.info(
-        "run_torchlight2 结束：mode=%s exit=%s dump=%s", mode, exit_reason, dump_path
-    )
+    logger.info("run_torchlight2 结束：mode=%s exit=%s dump=%s", mode, exit_reason, dump_path)
     return dump_path
 
 

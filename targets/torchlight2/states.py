@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from typing import Any
 
@@ -15,24 +16,24 @@ from capabilities.runner_hybrid import (
     TickContext,
 )
 from contracts import ActionRecord, Detection, Frame, Point, Rect
-from targets.torchlight2.sensors import MinimapAnalyzer, estimate_hp_ratio
+from targets.torchlight2.sensors import MinimapAnalyzer, VisitGrid, estimate_hp_ratio
 
 
 def _init_state_data(data: dict[str, Any], analyzer: MinimapAnalyzer) -> None:
     """补齐首帧必需的 state_data 键，避免规则间互相假设存在。"""
-    data.setdefault("hp_ratio", 0.0)
-    data.setdefault("last_rule", None)
-    data.setdefault("last_sector", None)
-    data.setdefault("target", None)
-    data.setdefault("blocked_sectors", {})
-    data.setdefault("stuck_frames", 0)
-    data.setdefault("has_move_action", False)
-    data.setdefault("last_potion_ms", None)
-    data.setdefault("mm", None)
-    data.setdefault("minimap_center", Point(x=analyzer.center[0], y=analyzer.center[1]))
-    data.setdefault("minimap_inner_radius", analyzer.inner_radius)
-    data.setdefault("minimap_player_mask_radius", analyzer.player_mask_radius)
-    data.setdefault("move_origin", analyzer.move_origin)
+    defaults: dict[str, Any] = {
+        "hp_ratio": 0.0, "last_rule": None, "last_sector": None, "target": None,
+        "blocked_sectors": {}, "stuck_frames": 0, "has_move_action": False,
+        "last_potion_ms": None, "mm": None, "last_actions": [], "dry_run": False,
+        "minimap_center": Point(x=analyzer.center[0], y=analyzer.center[1]),
+        "minimap_inner_radius": analyzer.inner_radius,
+        "minimap_player_mask_radius": analyzer.player_mask_radius,
+        "move_origin": analyzer.move_origin,
+    }
+    for key, value in defaults.items():
+        data.setdefault(key, value)
+    if "visit_grid" not in data:
+        data["visit_grid"] = VisitGrid(cell_px=analyzer.breadcrumb_cell_px)
 
 
 def build_explore_states(
@@ -60,6 +61,12 @@ def build_explore_states(
     stuck_trigger_frames = int(cfg["stuck_trigger_frames"])
     blocked_ttl = int(cfg["blocked_angle_ttl_ticks"])
 
+    def record_action(ctx: TickContext, action: str, params: dict[str, Any]) -> None:
+        """记录当帧刚执行的动作，供调试图与黑匣子审计使用。"""
+        dry_run = bool(ctx.state_data.get("dry_run", False))
+        record = ActionRecord(ctx.frame.timestamp_ms, action, params, dry_run)
+        ctx.state_data["last_actions"].append(record)
+
     def ensure_frame_state(ctx: TickContext) -> None:
         """每帧懒计算一次血量、小地图掩膜、位移与卡墙计数，供本帧各规则共享。"""
         data = ctx.state_data
@@ -68,6 +75,7 @@ def build_explore_states(
         if data.get("_frame_key") == frame_key:
             return
         data["_frame_key"] = frame_key
+        data["last_actions"] = []
         blocked = data["blocked_sectors"]
         data["blocked_sectors"] = {
             sector: remain - 1 for sector, remain in blocked.items() if remain - 1 > 0
@@ -76,10 +84,11 @@ def build_explore_states(
         mm = analyzer.crop_minimap(ctx.frame)
         prev_mm = data["mm"]
         if prev_mm is not None and data["has_move_action"]:
-            shift = analyzer.measure_shift(prev_mm, mm)
+            dx, dy = analyzer.measure_shift_vector(prev_mm, mm)
             data["stuck_frames"] = (
-                data["stuck_frames"] + 1 if shift < stuck_shift_px else 0
+                data["stuck_frames"] + 1 if math.hypot(dx, dy) < stuck_shift_px else 0
             )
+            data["visit_grid"].update(-dx, -dy)
         else:
             data["stuck_frames"] = 0
         data["mm"] = mm
@@ -87,14 +96,15 @@ def build_explore_states(
     def potion_when(ctx: TickContext) -> bool:
         ensure_frame_state(ctx)
         data = ctx.state_data
-        if data["hp_ratio"] >= hp_threshold:
-            return False
         last = data["last_potion_ms"]
-        return last is None or ctx.frame.timestamp_ms - last >= cooldown_ms
+        return data["hp_ratio"] < hp_threshold and (
+            last is None or ctx.frame.timestamp_ms - last >= cooldown_ms
+        )
 
     def potion_act(ctx: TickContext) -> str | None:
         data = ctx.state_data
         ctx.input_port.key_press(potion_key)
+        record_action(ctx, "key_press", {"key": potion_key})
         ctx.safety.mark_progress()
         data["last_potion_ms"] = ctx.frame.timestamp_ms
         data["last_rule"] = "low_hp_potion"
@@ -113,8 +123,11 @@ def build_explore_states(
         count = analyzer.sector_count
         for offset in (-1, 0, 1):
             blocked[(current + offset) % count] = blocked_ttl
-        sector, point, _ = analyzer.pick_move_target(data["mm"], current, blocked)
+        sector, point, _ = analyzer.pick_move_target(
+            data["mm"], current, blocked, visit_grid=data["visit_grid"]
+        )
         ctx.input_port.click(point)
+        record_action(ctx, "click", {"x": point.x, "y": point.y, "button": "left"})
         ctx.safety.mark_progress()
         data["stuck_frames"] = 0
         data["last_sector"] = sector
@@ -130,9 +143,11 @@ def build_explore_states(
     def explore_act(ctx: TickContext) -> str | None:
         data = ctx.state_data
         sector, point, _ = analyzer.pick_move_target(
-            data["mm"], data["last_sector"], data["blocked_sectors"]
+            data["mm"], data["last_sector"], data["blocked_sectors"],
+            visit_grid=data["visit_grid"],
         )
         ctx.input_port.click(point)
+        record_action(ctx, "click", {"x": point.x, "y": point.y, "button": "left"})
         ctx.safety.mark_progress()
         data["last_sector"] = sector
         data["target"] = point
@@ -166,6 +181,10 @@ def draw_torchlight_debug(
     header = f"HP {hp * 100:5.1f}% rule={rule} actions={len(actions)}"
     cv2.putText(canvas, header, (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 4, cv2.LINE_AA)
     cv2.putText(canvas, header, (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2, cv2.LINE_AA)
+    grid = state_data.get("visit_grid")
+    visited_line = f"visited={grid.visited_cells if grid is not None else 0}"
+    cv2.putText(canvas, visited_line, (10, 56), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 4, cv2.LINE_AA)
+    cv2.putText(canvas, visited_line, (10, 56), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2, cv2.LINE_AA)
     center = state_data.get("minimap_center")
     if center is not None:
         cx, cy = int(center.x), int(center.y)

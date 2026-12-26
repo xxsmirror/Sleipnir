@@ -20,13 +20,21 @@ minimap_ring_margin: 3
 minimap_floor_min_value: 90
 minimap_floor_max_saturation: 90
 move_origin: [640, 360]
-move_click_radius: 210
+move_click_radius: 160
 stuck_shift_px: 1.2
 stuck_trigger_frames: 4
 blocked_angle_ttl_ticks: 12
 sector_count: 12
 heading_inertia_bonus: 0.25
+# 足迹去重与防掉头
+breadcrumb_cell_px: 8
+breadcrumb_penalty: 0.35
+backtrack_penalty: 0.45
+probe_distances_px: [16, 32]
 
 # 运行与落盘
 blackbox_capacity: 20
 output_dir: "runs/torchlight2"
+# 仅 live 模式生效：启动倒计时与每帧节流
+start_delay_sec: 3.0
+tick_interval_ms: 200

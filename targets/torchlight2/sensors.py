@@ -12,6 +12,7 @@ from contracts import Frame, Point, Rect
 
 _HP_STRIP_WIDTH = 5
 _BLOCKED_SECTOR_PENALTY = 10.0
+_BACKTRACK_ANGLE_RAD = math.radians(150.0)
 
 
 def _validate_bgr(image: Any, name: str) -> np.ndarray:
@@ -68,6 +69,53 @@ def estimate_hp_ratio(
     return float(red_rows) / float(height) if height > 0 else 0.0
 
 
+class VisitGrid:
+    """小地图足迹网格：记录角色相对走过的格子并给出前方重复访问平均次数。"""
+
+    _MIN_MOVE_PX = 0.8
+    _MAX_PENALTY = 4.0
+
+    def __init__(self, cell_px: int = 8) -> None:
+        if type(cell_px) is not int or cell_px <= 0:
+            raise ValueError(f"cell_px 必须是正整数，实际为 {cell_px!r}")
+        self.cell_px = cell_px
+        self.pos_x = 0.0
+        self.pos_y = 0.0
+        self.counts: dict[tuple[int, int], int] = {}
+
+    @property
+    def visited_cells(self) -> int:
+        """累计走过的独立格子数。"""
+        return len(self.counts)
+
+    def _cell_of(self, x: float, y: float) -> tuple[int, int]:
+        return (int(math.floor(x / self.cell_px)), int(math.floor(y / self.cell_px)))
+
+    def update(self, move_dx: float, move_dy: float) -> None:
+        """按角色世界位移更新当前位置；位移过小（< 0.8 像素）视为静止不记账。"""
+        if math.hypot(move_dx, move_dy) < self._MIN_MOVE_PX:
+            return
+        self.pos_x += move_dx
+        self.pos_y += move_dy
+        cell = self._cell_of(self.pos_x, self.pos_y)
+        self.counts[cell] = self.counts.get(cell, 0) + 1
+
+    def sample_penalty(self, angle_rad: float, probe_distances: list[int]) -> float:
+        """沿 angle_rad 方向探测前方格子，返回平均访问次数（封顶 4.0）。"""
+        if not probe_distances:
+            return 0.0
+        cos_a = math.cos(angle_rad)
+        sin_a = math.sin(angle_rad)
+        total = 0
+        for distance in probe_distances:
+            cell = self._cell_of(
+                self.pos_x + float(distance) * cos_a,
+                self.pos_y + float(distance) * sin_a,
+            )
+            total += self.counts.get(cell, 0)
+        return min(self._MAX_PENALTY, total / len(probe_distances))
+
+
 class MinimapAnalyzer:
     """小地图环形区域裁剪、位移测量、扇区打分与目标点选择。"""
 
@@ -83,8 +131,14 @@ class MinimapAnalyzer:
         self.heading_bonus = float(cfg["heading_inertia_bonus"])
         self.floor_min_value = int(cfg["minimap_floor_min_value"])
         self.floor_max_saturation = int(cfg["minimap_floor_max_saturation"])
-        positive = (self.inner_radius, self.sector_count, self.move_click_radius)
-        non_negative = (self.player_mask_radius, self.ring_margin)
+        self.breadcrumb_cell_px = int(cfg["breadcrumb_cell_px"])
+        self.breadcrumb_penalty = float(cfg["breadcrumb_penalty"])
+        self.backtrack_penalty = float(cfg["backtrack_penalty"])
+        self.probe_distances = [int(distance) for distance in cfg["probe_distances_px"]]
+        positive = (
+            self.inner_radius, self.sector_count, self.move_click_radius, self.breadcrumb_cell_px
+        )
+        non_negative = (self.player_mask_radius, self.ring_margin, *self.probe_distances)
         if any(value <= 0 for value in positive) or any(value < 0 for value in non_negative):
             raise ValueError("config 中半径/扇区数/点击半径须为正整数，掩膜半径与环形边距须为非负整数")
 
@@ -119,20 +173,31 @@ class MinimapAnalyzer:
         masked[self._valid_mask] = crop[self._valid_mask]
         return masked
 
-    def measure_shift(self, prev_mm: np.ndarray, curr_mm: np.ndarray) -> float:
-        """相位相关测量两帧小地图的欧氏位移像素距离。"""
-        prev = _validate_bgr(prev_mm, "measure_shift.prev_mm")
-        curr = _validate_bgr(curr_mm, "measure_shift.curr_mm")
+    def measure_shift_vector(
+        self, prev_mm: np.ndarray, curr_mm: np.ndarray
+    ) -> tuple[float, float]:
+        """返回小地图内容位移向量 (dx, dy)（Hanning 窗 + 相位相关）。
+
+        符号约定：cv2.phaseCorrelate(prev, curr) 测得 curr 相对 prev 的内容位移。
+        角色向右走时，小地图背景向左移动（dx 为负），因此角色世界位移为 (-dx, -dy)。
+        """
+        prev = _validate_bgr(prev_mm, "measure_shift_vector.prev_mm")
+        curr = _validate_bgr(curr_mm, "measure_shift_vector.curr_mm")
         if prev.shape[:2] != curr.shape[:2]:
             raise ValueError(f"小地图尺寸不一致：{prev.shape[:2]} vs {curr.shape[:2]}")
         prev_gray = self._windowed_gray(prev)
         curr_gray = self._windowed_gray(curr)
         if not np.any(prev_gray) or not np.any(curr_gray):
-            return 0.0
+            return 0.0, 0.0
         (dx, dy), _response = cv2.phaseCorrelate(prev_gray, curr_gray)
         if not (math.isfinite(dx) and math.isfinite(dy)):
-            return 0.0
-        return float(math.hypot(float(dx), float(dy)))
+            return 0.0, 0.0
+        return float(dx), float(dy)
+
+    def measure_shift(self, prev_mm: np.ndarray, curr_mm: np.ndarray) -> float:
+        """相位相关测量两帧小地图的欧氏位移像素距离。"""
+        dx, dy = self.measure_shift_vector(prev_mm, curr_mm)
+        return float(math.hypot(dx, dy))
 
     @staticmethod
     def _windowed_gray(mm: np.ndarray) -> np.ndarray:
@@ -174,24 +239,34 @@ class MinimapAnalyzer:
         mm_bgr: np.ndarray,
         last_sector: int | None,
         blocked_sectors: dict[int, int],
+        visit_grid: VisitGrid | None = None,
     ) -> tuple[int, Point, list[float]]:
-        """综合地板得分、航向惯性与阻塞惩罚选扇区，并映射为逻辑画布目标点。"""
+        """综合地板得分、航向惯性、阻塞、足迹去重与防掉头选扇区并映射目标点。"""
         scores = self.score_sectors(mm_bgr)
         count = self.sector_count
+        sector_width = 2.0 * math.pi / count
+        last_angle = None if last_sector is None else (last_sector + 0.5) * sector_width
         adjusted: list[float] = []
         for index, base in enumerate(scores):
             value = base
-            if last_sector is not None:
+            angle = (index + 0.5) * sector_width
+            if last_sector is not None and last_angle is not None:
                 diff = (index - last_sector) % count
                 if diff == 0:
                     value += self.heading_bonus
                 elif diff in (1, count - 1):
                     value += self.heading_bonus / 2.0
+                turn = abs((angle - last_angle + math.pi) % (2.0 * math.pi) - math.pi)
+                if turn >= _BACKTRACK_ANGLE_RAD:
+                    value -= self.backtrack_penalty
+            if visit_grid is not None:
+                trail = visit_grid.sample_penalty(angle, self.probe_distances)
+                value -= trail * self.breadcrumb_penalty
             if blocked_sectors.get(index, 0) > 0:
                 value -= _BLOCKED_SECTOR_PENALTY
             adjusted.append(value)
         best = max(range(count), key=lambda index: adjusted[index])
-        angle = (best + 0.5) * (2.0 * math.pi / count)
+        angle = (best + 0.5) * sector_width
         target = Point(
             x=int(round(self.move_origin.x + self.move_click_radius * math.cos(angle))),
             y=int(round(self.move_origin.y + self.move_click_radius * math.sin(angle))),
