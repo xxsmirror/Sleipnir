@@ -1,0 +1,32 @@
+# 《火炬之光2》Slice 3B 参数（基于 1280x720 实测逻辑画布）
+window_title: "Torchlight"
+capture_backend: "dxcam"
+
+# 红血球血量感知与小地图巡视
+hp_orb_roi: [298, 637, 81, 78]
+hp_potion_threshold: 0.55
+hp_potion_key: "1"
+hp_potion_cooldown_sec: 1.5
+hp_hue_low: 12
+hp_hue_high: 168
+hp_min_saturation: 120
+hp_min_value: 80
+
+# 小地图环形区域与扇区寻路
+minimap_center: [1206, 98]
+minimap_inner_radius: 62
+minimap_player_mask_radius: 10
+minimap_ring_margin: 3
+minimap_floor_min_value: 90
+minimap_floor_max_saturation: 90
+move_origin: [640, 360]
+move_click_radius: 210
+stuck_shift_px: 1.2
+stuck_trigger_frames: 4
+blocked_angle_ttl_ticks: 12
+sector_count: 12
+heading_inertia_bonus: 0.25
+
+# 运行与落盘
+blackbox_capacity: 20
+output_dir: "runs/torchlight2"

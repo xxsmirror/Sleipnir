@@ -1,0 +1,10 @@
+name: torchlight2
+version: "0.1.0"
+exclusive_desktop: true
+logical_size: [1280, 720]
+requires:
+  - sense_cv
+  - sense_replay
+  - input_win32
+  - input_dryrun
+  - runner_hybrid

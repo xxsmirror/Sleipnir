@@ -1,8 +1,8 @@
 # Sleipnir 项目交接单
 
 ## 当前阶段
-- **当前切片**：Slice 3A：离线采图去重与 YOLO 滚雪球预标注工具链
-- **当前状态**：Slice 3A 采图与预标注工具已编写，待本地 pytest 验真与首次实机采图
+- **当前切片**：Slice 3B：《火炬之光2》血量感知 + 小地图寻路与防卡墙闭环
+- **当前状态**：Slice 3B 火炬2血量/小地图寻路与防卡墙已编写，待离线真图干跑与实机验收
 - **运行环境**：Windows + Conda `Sleipnir` (Python 3.11) + RTX 3060 Laptop 6GB
 
 ## 已完成
@@ -43,16 +43,22 @@
   - `tools/dataset/__init__.py`（包标记）、`tools/dataset/collector.py`（`frame_diff_score` 灰度缩放平均绝对像素差归一化 [0,1]；`collect_frames` 首帧必存、后续差异 >= 阈值才存 PNG、每轮 `safety.check()` 支持 F12 急停、捕获 `SafetyStopError`/`StopIteration` 优雅收尾、finally 必调 `frame_source.close()`；CLI `python -m tools.dataset.collector --title/--out/--max-frames/--interval-ms/--diff-threshold/--backend`，不传 `--title` 截主屏、逻辑尺寸 1280x720）
   - `tools/dataset/autolabel.py`（`detection_to_yolo_line` 输出 `<class_id> <cx> <cy> <w> <h>` 6 位小数且截断 [0,1]；`prelabel_directory` 生成 `classes.txt`/`labels/`/`uncertain/`，置信度 >= low 且类别命中写入 labels，落在 [low, high) 的疑难框把原图与 txt 一并捞取到 uncertain/，返回四项统计；CLI `python -m tools.dataset.autolabel --images/--model/--classes/--out/--low/--high`，内部调用 `YoloOnnxDetector` 且 `conf_threshold` 对齐 `--low`）
   - 离线单测 `tests/test_dataset_tools.py`：手算验证 `frame_diff_score`（同图 0.0、黑白 1.0、中灰 128/255）、假帧源 + 空 sleeper 测试 5 帧含 2 重复帧只落盘 3 张 PNG、`SafetyStopError` 中途打断正常返回且调用 `close()`、手算 `detection_to_yolo_line` 得 `"2 0.200000 0.200000 0.200000 0.200000"`、假检测器验证 `prelabel_directory` 三图（0.85 高置信 / 0.40 疑难 / 无目标）时 `classes.txt`、labels 与 uncertain/ 仅含图2
+- Slice 3B（仅新增 `targets/torchlight2/` 与 `tests/test_torchlight2_core.py` 并更新本交接单，未修改 `contracts.py`、`core/`、`capabilities/`，未引入 YOLO 权重，未执行 pip/git）：
+  - `targets/torchlight2/__init__.py`、`manifest.yaml`（`exclusive_desktop: true`、`logical_size: [1280, 720]`、requires：sense_cv / sense_replay / input_win32 / input_dryrun / runner_hybrid）、`config.yaml`（红血球 ROI、喝药阈值/按键/冷却、小地图中心/半径/环形掩膜/地板亮度饱和度阈值、移动原点/点击半径、卡墙位移阈值/触发帧数/阻塞 TTL、扇区数与航向惯性、黑匣子容量与输出目录全部外置）
+  - `targets/torchlight2/sensors.py`：`estimate_hp_ratio(frame, orb_roi)`（中轴 5px 竖条 HSV 高饱和红色垂直覆盖率，HSV 阈值默认沿用规格且可由配置覆盖）；`MinimapAnalyzer`（`crop_minimap` 环形掩膜去外框与中心角色、`measure_shift` Hanning 窗灰度相位相关欧氏位移、`score_sectors` 12 扇区已探索地板占比打分、`pick_move_target` 基础分 + 航向惯性 - 阻塞惩罚映射为 move_origin 圆周逻辑点）
+  - `targets/torchlight2/states.py`：`build_explore_states` 单宏观状态 `explore` 挂 `PriorityArbiter`：priority=100 `low_hp_potion`（低血且冷却结束按喝药键）、priority=80 `unstuck_escape`（已发移动动作且连续 `stuck_trigger_frames` 帧位移 < `stuck_shift_px` 时封锁当前及左右邻扇区并选脱困点）、priority=10 `minimap_explore`（小地图选点点击）；`draw_torchlight_debug` 叠加血量百分比、小地图圆环、移动箭头与命中规则名
+  - `targets/torchlight2/app.py`：`run_torchlight2(mode, frames_dir, title, max_ticks, output_dir)`：dryrun 强制 `exclusive_desktop=False` 并以 `ReplayFrameSource` + `DryRunInputPort` + `HybridRunner` 干跑，落盘 `dryrun_complete`；live 按 manifest 独占锁 + `ScreenFrameSource` + `Viewport` + `Win32InputPort` + `SafetyGuard`（F12 急停）；CLI 支持 `--mode/--frames/--title/--max-ticks/--output`
+  - 离线单测 `tests/test_torchlight2_core.py`：手算血量三态（全红 >=0.95、下半红 ~0.5、全黑 <=0.05）、平移 (dx=6, dy=0) 相位相关位移 [5.0, 7.0] 与同帧 <=0.2、右侧扇区选中与连续静态帧触发 `unstuck_escape` 且封锁 0/1/11 并切换目标点、6 张合成帧 dryrun 冒烟校验 `summary.json` reason/count 与 6 张调试 PNG 且不产生桌面锁文件
 
 ## 正在进行
-- Slice 3A 采图与预标注工具已编写，待本地 Conda `Sleipnir` 环境执行 `pytest -q`（含 `tests/test_boundaries.py` 门禁）与首次实机采图
+- Slice 3B 火炬2血量/小地图寻路与防卡墙已编写，待离线真图干跑与实机验收
 
 ## 下一步
-- 本地执行 `conda run --no-capture-output -n Sleipnir pytest -q --basetemp runs/pytest_tmp_s3a -p no:cacheprovider` 确认全绿（含 `tests/test_boundaries.py` 门禁）
-- 实机在《火炬之光2》1280×720 窗口化下执行 `python -m tools.dataset.collector --title 火炬之光 --out runs/torchlight2/raw_frames`，验证 F12 急停与去重落盘
-- 首次挂 ONNX 权重后用 `python -m tools.dataset.autolabel --images ... --model ... --classes ... --out ...` 抄出疑难帧复核，再进入 `targets/torchlight2/` 业务切片
+- 本地执行 `conda run --no-capture-output -n Sleipnir pytest -q --basetemp runs/pytest_tmp_s3b -p no:cacheprovider` 确认全绿（含 `tests/test_boundaries.py` 门禁）
+- 用 `datasets/torchlight2/raw` 真实截图执行 `python -m targets.torchlight2.app --mode dryrun --frames datasets/torchlight2/raw` 人工检查血量百分比、调试箭头与小地图圆环叠加图
+- 实机《火炬之光2》1280×720 窗口化下执行 `python -m targets.torchlight2.app --mode live --title Torchlight --max-ticks 100`，验证血球低血喝药、墙边脱困与 F12 急停
 
 ## 暂缓记录（不要现在做）
-- 暂不实现 `targets/torchlight2/` 业务
+- 暂不在 `targets/torchlight2/` 内接入 YOLO 权重与识门/宝箱/精英逻辑（留到 Slice 3C）
 - 暂不实现 `sense_uia`、`sense_adb`、`sense_uvc`、`input_hid`、`runner_pipeline`
 - 暂不安装 `ultralytics` / `PyTorch` 训练依赖，不下载或提交任何 `.onnx` 权重文件
