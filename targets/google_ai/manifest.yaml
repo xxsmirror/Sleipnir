@@ -1,0 +1,9 @@
+name: google_ai
+version: "0.1.0"
+exclusive_desktop: true
+logical_size: [1280, 720]
+requires:
+  - sense_cv
+  - sense_ocr
+  - input_win32
+  - odin_bridge

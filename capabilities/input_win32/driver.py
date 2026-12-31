@@ -20,6 +20,7 @@ _INPUT_KEYBOARD = 1
 _MOUSEEVENTF_MOVE = 0x0001
 _MOUSEEVENTF_ABSOLUTE = 0x8000
 _MOUSEEVENTF_VIRTUALDESK = 0x4000
+_MOUSEEVENTF_WHEEL = 0x0800
 _BUTTON_FLAGS: dict[str, tuple[int, int]] = {
     "left": (0x0002, 0x0004),
     "right": (0x0008, 0x0010),
@@ -111,6 +112,7 @@ class InputEvent:
     vk: int | None = None
     scan_code: int | None = None
     extended: bool = False
+    wheel_delta: int | None = None
 
 
 _user32: ctypes.WinDLL | None = None
@@ -168,6 +170,18 @@ def default_sender(event: InputEvent) -> None:
             dy=0,
             mouseData=0,
             dwFlags=down_flag if event.pressed else up_flag,
+            time=0,
+            dwExtraInfo=0,
+        )
+    elif event.kind == "mouse_wheel":
+        if event.wheel_delta is None or event.wheel_delta == 0:
+            raise ValueError(f"鼠标滚轮事件缺少合法 wheel_delta：{event.wheel_delta!r}")
+        inp = _INPUT(type=_INPUT_MOUSE)
+        inp.union.mi = _MOUSEINPUT(
+            dx=0,
+            dy=0,
+            mouseData=event.wheel_delta & 0xFFFFFFFF,
+            dwFlags=_MOUSEEVENTF_WHEEL,
             time=0,
             dwExtraInfo=0,
         )
@@ -341,6 +355,37 @@ class Win32InputPort:
                 time.sleep(hold_ms / 1000.0)
         finally:
             self._emit_key_state(key, False)
+
+    def hotkey(self, *keys: str) -> None:
+        """依次按下组合键（如 ctrl+v），再按相反顺序全部抬起。"""
+        if not keys:
+            raise ValueError("hotkey 至少需要一个按键")
+        resolved: list[str] = []
+        for key in keys:
+            canonical = self._resolve_key(key)[0]
+            if canonical in resolved:
+                raise ValueError(f"hotkey 存在重复按键：{key!r}")
+            resolved.append(canonical)
+        pressed: list[str] = []
+        try:
+            for canonical in resolved:
+                self._emit_key_state(canonical, True)
+                pressed.append(canonical)
+        finally:
+            for canonical in reversed(pressed):
+                self._emit_key_state(canonical, False)
+
+    def paste_shortcut(self) -> None:
+        """发送 Ctrl+V 粘贴组合键。"""
+        self.hotkey("ctrl", "v")
+
+    def scroll(self, delta: int, point: Point | None = None) -> None:
+        """发送鼠标滚轮事件；delta 为 Windows 滚轮步长（正向上、负向下）。"""
+        if type(delta) is not int or delta == 0:
+            raise ValueError(f"delta 必须是非零整数，实际为 {delta!r}")
+        if point is not None:
+            self._emit_move_to(point)
+        self._sender(InputEvent(kind="mouse_wheel", wheel_delta=delta))
 
     def release_all(self) -> None:
         """向所有仍按下的鼠标键与键盘键补发抬起事件并清空状态，可重复调用。"""

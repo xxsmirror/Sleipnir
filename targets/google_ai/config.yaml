@@ -1,0 +1,28 @@
+odin_base_url: "http://127.0.0.1:8700"
+capture_backend: "dxcam"
+default_delay_sec: 3.0
+action_bar_template: "targets/google_ai/templates/action_bar.png"
+template_threshold: 0.86
+content_top_ratio: 0.16     # 屏蔽 Chrome 顶部标签栏、地址栏、书签栏
+content_bottom_ratio: 0.84  # 屏蔽底部输入框区域
+copy_icon_rel_x: 0.10          # 点击命中工具栏宽度的左侧 10% 处（复制图标中心）
+input_box_rel: [0.50, 0.90]    # 输入框在浏览器客户区中的相对坐标 [x_ratio, y_ratio]
+scroll_anchor_rel: [0.50, 0.50]
+scroll_step_delta: -1200       # 向下滚轮步长（适配 2560 高分屏，单次约 60% 视口高度）
+max_scroll_steps: 25
+settle_diff_threshold: 0.003   # 画面静止判定阈值
+settle_seconds: 3.0            # 连续静止秒数
+min_wait_after_submit_sec: 3.0
+answer_timeout_sec: 60.0
+cooldown_min_sec: 45.0         # 队列提问随机限速下限
+cooldown_max_sec: 90.0         # 队列提问随机限速上限
+max_questions_per_run: 10      # 单次运行硬上限
+captcha_keywords: ["人机身份验证", "异常流量", "unusual traffic", "CAPTCHA", "请重试"]
+user_bubble_min_x_ratio: 0.45  # 历史归档中右侧用户提问气泡的水平起始比例
+main_col_width_factor: 5.0     # 主对话栏宽度约为 action_bar 模板宽度的倍数（用于屏蔽右侧参考来源栏）
+bubble_min_rel_x: 0.35         # 提问气泡在主对话栏内的左起比例（右对齐气泡）
+bubble_bg_luma_min: 225        # 浅灰气泡背景灰度下限
+bubble_bg_luma_max: 250        # 浅灰气泡背景灰度上限（排除纯白 253-255 正文底色）
+default_queue_file: "runs/google_ai/queue.json"
+pending_queue_dir: "runs/odin_pending"
+default_tags: ["google_ai", "qa"]

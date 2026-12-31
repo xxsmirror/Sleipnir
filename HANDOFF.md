@@ -1,8 +1,8 @@
 # Sleipnir 项目交接单
 
 ## 当前阶段
-- **当前切片**：Slice 6A：桌面自动化“常青树”三件套底座能力（OpenCV 模板匹配 + Win32 剪贴板 + RapidOCR 能力包）
-- **当前状态**：Slice 6A 模板匹配、Win32 剪贴板与 RapidOCR 能力包已编写，待 pytest 验收后进入 Slice 6B google_ai（注：本地 `pytest -q` 已实跑 222 passed 全绿）
+- **当前切片**：Slice 6B：`targets/google_ai` 队列限速提问 + 历史页一键归档 + CLI 挂载
+- **当前状态**：Slice 6B google_ai 队列限速提问与历史归档已编写，待制作 action_bar 模板与实机验收
 - **运行环境**：Windows + Conda `Sleipnir` (Python 3.11) + RTX 3060 Laptop 6GB
 
 ## 已完成
@@ -69,12 +69,21 @@
   - `capabilities/sense_ocr/`（新独立能力包）：`deps.txt`（rapidocr-onnxruntime）、`__init__.py`、`models.py`（`OcrUnavailableError`、不可变 `OcrLine`）、`engine.py`（`OcrEngine` 懒加载 RapidOCR，未安装抛含安装命令的 `OcrUnavailableError`；`recognize` 支持 ROI 偏移还原、四点框转外接 Rect、兼容列表项与 v2+ 对象属性、min_score 过滤、按先 y 后 x 排序；`extract_text` 拼接文本行）
   - 离线单测 `tests/test_evergreen_caps.py`：白底合成图双目标模板匹配/NMS/坐标误差/ROI 偏移/大模板安全返回/中文路径加载；假 Win32 user32/kernel32 模拟剪贴板（中文换行与空串 UTF-16LE 往返、占锁重试、失败 GlobalFree、64 位签名校验、wait 等到新文本/超时/SafetyStopError 立即中止）；mock OCR 后端验证四点框/ROI/过滤/排序/拼接与缺依赖报错，另含真实 RapidOCR 合成 "TEST 123" 推理冒烟；已在 Sleipnir 环境执行 `pytest -q`：**222 passed**
 
+- Slice 6B（仅新增 `targets/google_ai/`（`__init__.py`、`manifest.yaml`、`config.yaml`、`queue_store.py`、`detector.py`、`app.py`）、`tests/test_google_ai.py`，向后兼容补齐 `capabilities/input_win32/driver.py` 的 `hotkey`/`paste_shortcut`/`scroll` 与 `InputEvent.wheel_delta`，更新根目录 `cli.py` 挂载 `google_ai` 并新增 `--mode/--queue-file/--import-txt` 参数，更新本交接单；未修改 `contracts.py`、`core/` 与其他能力包/targets，未执行 pip/git）：
+  - `capabilities/input_win32/driver.py`：新增 `Win32InputPort.hotkey(*keys)`（按顺序按下、逆序抬起，重复/空参数校验）、`paste_shortcut()`（Ctrl+V）、`scroll(delta, point=None)`（可选先移动指针，发出 `mouse_wheel` 事件）；`InputEvent` 增加默认值字段 `wheel_delta`，`default_sender` 支持 `mouse_wheel`（`MOUSEEVENTF_WHEEL`，负值按 DWORD 掩码）
+  - `targets/google_ai/queue_store.py`：`QueueItem` 与 `QuestionQueueStore`（UTF-8 JSON 原子写临时文件后 `os.replace`、`import_from_txt` 跳过空行与 `#` 注释并按归一化文本去重、`next_pending`、`mark_status` 立即落盘）
+  - `targets/google_ai/detector.py`：`compute_frame_diff` 灰度均值归一化差异、`find_action_bars` 按 y 排序、`copy_button_point` 左侧 10% 复制图标坐标、`detect_risk_keyword` 验证码/限流关键词命中、`extract_question_from_ocr` 右侧气泡按 x_ratio 与 y 区间提取、`build_qa_ingest_record`（queue/archive 双模式 source_uri、Markdown 正文、扁平 `extra_meta`、无 attachments）
+  - `targets/google_ai/app.py`：不可变 `GoogleAiSummary`；`run_google_ai` 支持依赖注入（capturer/input_port/clipboard/ocr_engine/client/sleeper/rng/safety/clock/config_path/template_path）；dry_run 单帧模板匹配（archive 附带 OCR 预览）零点击零 Odin 请求；queue 模式延时 0.1s 切片查 F9 → 切窗 → 粘贴提问 → 等待静止+底部工具栏+OCR 风险词（风控词/超时/复制重试仍失败即标 failed 熔断整批）→ 复制读剪贴板 → Odin 入库立即落盘 → 题间随机冷却；archive 模式滚屏扫描、维护 `last_seen_question` 应对跨屏长回答、回答 sha256 去重、连续 2 次画面静止判定触底结束；模块直跑 CLI `python -m targets.google_ai.app --mode queue|archive`
+  - 根目录 `cli.py`：注册 `google_ai` 任务（处理器内延迟 import），`run` 新增 `--mode/--queue-file/--import-txt`，`--max-ticks` 透传 `max_items`，熔断/异常退出码 1、F9 急停 2、正常 0
+  - 离线单测 `tests/test_google_ai.py`：覆盖队列导入去重与原子落盘、detector 全部纯逻辑与无附件校验、input_win32 新增 hotkey/scroll 事件断言、queue 模式连跑 2 题+冷却、风控词与等待超时熔断、冷却期间 F9 急停保留已完成题、archive 两屏跨屏提问/重复回答去重/触底结束、CLI dry-run 与 list-tasks
+
 ## 正在进行
-- Slice 6A 模板匹配、Win32 剪贴板与 RapidOCR 能力包已编写，待 pytest 验收后进入 Slice 6B google_ai（本地 `pytest -q` 已实跑 222 passed 全绿）
+- Slice 6B google_ai 队列限速提问与历史归档已编写，待制作 action_bar 模板与实机验收
+- （前序）Slice 6A 模板匹配、Win32 剪贴板与 RapidOCR 能力包已通过离线测试
 - （前序）Slice 5B win_snap 桌面围墙内容捕手已编写，待 Odin/Heimdall 实机联调
 
 ## 下一步
-- 进入 Slice 6B `google_ai` 能力包开发（严格按单切片推进）
+- 用 Win+Shift+S 截取谷歌 AI 回答底部 `[复制 分享 赞 踩]` 工具栏保存到 `targets/google_ai/templates/action_bar.png`，先用 `python -m targets.google_ai.app --mode queue --dry-run` / `--mode archive --dry-run` 校准 `template_threshold`，再实机验收队列限速提问与历史页归档
 - （前序）本机启动 Odin（127.0.0.1:8700）与视觉模型后，实机验证 `python -m targets.win_snap.app --title <窗口关键词>` 与 `python -m cli run --task win_snap --title <窗口关键词>`（前台切换延时、VLM 提取质量、Muninn 入库及 Muninn 断网入队后 `python -m cli flush-pending` 补推）
 - （前序）用 `datasets/torchlight2/raw` 真实截图执行 `python -m targets.torchlight2.app --mode dryrun --frames datasets/torchlight2/raw` 人工检查叠加图；实机《火炬之光2》窗口化验证血球喝药、脱困与急停
 

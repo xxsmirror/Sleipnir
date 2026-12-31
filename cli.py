@@ -68,6 +68,29 @@ def _win_snap_handler(args: argparse.Namespace) -> str:
 register_task("win_snap", _win_snap_handler)
 
 
+def _google_ai_handler(args: argparse.Namespace) -> str:
+    """google_ai 队列限速提问/历史归档：按需延迟导入业务入口，返回单行摘要。"""
+    from targets.google_ai.app import run_google_ai
+
+    delay_arg = args.delay if args.delay and args.delay > 0 else None
+    summary = run_google_ai(
+        mode=getattr(args, "mode", None) or "queue",
+        queue_file=Path(args.queue_file) if getattr(args, "queue_file", None) else None,
+        import_txt=Path(args.import_txt) if getattr(args, "import_txt", None) else None,
+        max_items=args.max_ticks if args.max_ticks is not None else None,
+        title=args.title,
+        delay_sec=delay_arg,
+        dry_run=bool(args.dry_run),
+        odin_url=args.odin_url,
+    )
+    if summary.status in ("circuit_breaker", "failed"):
+        raise RuntimeError(summary.detail)
+    return summary.detail
+
+
+register_task("google_ai", _google_ai_handler)
+
+
 def _force_utf8(stream: Any) -> None:
     reconfigure = getattr(stream, "reconfigure", None)
     if callable(reconfigure):
@@ -96,6 +119,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--odin-url", default="http://127.0.0.1:8700")
     p_run.add_argument("--max-ticks", type=int, default=None, help="最大循环轮数")
     p_run.add_argument("--image", default=None, help="本地图片路径（跳过截屏直接处理）")
+    p_run.add_argument("--mode", default=None, help="任务运行模式（如 google_ai: queue/archive）")
+    p_run.add_argument("--queue-file", default=None, help="问题队列文件路径")
+    p_run.add_argument("--import-txt", default=None, help="待导入的问题文本文件路径")
     p_run.add_argument("--json", action="store_true", help="输出单段 JSON 摘要")
     return parser
 
