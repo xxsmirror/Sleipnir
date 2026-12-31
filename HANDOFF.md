@@ -1,8 +1,8 @@
 # Sleipnir 项目交接单
 
 ## 当前阶段
-- **当前切片**：Slice 5B：`targets/win_snap` 桌面围墙内容捕手 + Heimdall CLI 挂载
-- **当前状态**：Slice 5B win_snap 桌面围墙内容捕手已编写，待本地 pytest 与 Odin/Heimdall 实机联调（注：本地 pytest 已实跑 207 passed 全绿，待 Odin/Heimdall 实机链路联调）
+- **当前切片**：Slice 6A：桌面自动化“常青树”三件套底座能力（OpenCV 模板匹配 + Win32 剪贴板 + RapidOCR 能力包）
+- **当前状态**：Slice 6A 模板匹配、Win32 剪贴板与 RapidOCR 能力包已编写，待 pytest 验收后进入 Slice 6B google_ai（注：本地 `pytest -q` 已实跑 222 passed 全绿）
 - **运行环境**：Windows + Conda `Sleipnir` (Python 3.11) + RTX 3060 Laptop 6GB
 
 ## 已完成
@@ -63,12 +63,19 @@
   - 根目录 `cli.py`：`register_task("win_snap", ...)`（处理器内部延迟 import），`run` 新增 `--image` 参数，`--delay` 未指定时交由 `win_snap` 配置默认值；退出码 0（ok/duplicate/queued/dry_run）/ 2（F9 急停）/ 1（vision 离线、窗口未找到等异常），单行精简 UTF-8 摘要含 item_id/ingest_status/screenshot_path
   - 离线单测 `tests/test_win_snap.py`（全离线 `httpx.MockTransport` + 合成 PNG，覆盖解析/缩放/实机协议断言/断网入队/dry_run 零 HTTP/capturer 延时切片/F9 急停/CLI 退出码）；已在 Sleipnir 环境执行 `pytest -q`：**207 passed**，`python -m cli list-tasks` 输出 `demo_replay, win_snap`
 
+- Slice 6A（仅修改/新增 `capabilities/sense_cv/template.py`、`capabilities/sense_cv/__init__.py`、`capabilities/input_win32/clipboard.py`、`capabilities/input_win32/__init__.py`、全新独立能力包 `capabilities/sense_ocr/`、`tests/test_evergreen_caps.py` 并更新本交接单；未修改 `contracts.py`、`core/` 与 `targets/`，未执行 pip/git）：
+  - `capabilities/sense_cv/template.py`：不可变 `TemplateMatch(bbox, center, score)`；`load_template_bgr`（`Path.read_bytes` + `cv2.imdecode` 支持中文路径，缺失/解码失败抛清晰异常）；`match_all_templates`（TM_CCOEFF_NORMED + ROI 裁切与偏移还原 + 贪心 NMS 去重 + score 降序，模板大于图像/ROI 安全返回空列表）；`match_template` 返回最高分单个匹配；`TemplateDetector` 复用上述匹配逻辑；全部在 `capabilities/sense_cv/__init__.py` 导出
+  - `capabilities/input_win32/clipboard.py`：纯标准库 ctypes 实现 CF_UNICODETEXT（13）读写；显式声明 64 位安全 argtypes/restype（`wintypes.HANDLE` / `ctypes.c_void_p` / `ctypes.c_size_t`）；`get_clipboard_text` 带 OpenClipboard 占锁重试与 finally 释放；`set_clipboard_text` 写入 UTF-16LE 含空终止符（GMEM_MOVEABLE），SetClipboardData 成功移交所有权、失败 GlobalFree 防泄漏；`wait_clipboard_change` 轮询等待非空新文本并每次调用 `safety.check()`，超时返回 None；均在 `capabilities/input_win32/__init__.py` 导出
+  - `capabilities/sense_ocr/`（新独立能力包）：`deps.txt`（rapidocr-onnxruntime）、`__init__.py`、`models.py`（`OcrUnavailableError`、不可变 `OcrLine`）、`engine.py`（`OcrEngine` 懒加载 RapidOCR，未安装抛含安装命令的 `OcrUnavailableError`；`recognize` 支持 ROI 偏移还原、四点框转外接 Rect、兼容列表项与 v2+ 对象属性、min_score 过滤、按先 y 后 x 排序；`extract_text` 拼接文本行）
+  - 离线单测 `tests/test_evergreen_caps.py`：白底合成图双目标模板匹配/NMS/坐标误差/ROI 偏移/大模板安全返回/中文路径加载；假 Win32 user32/kernel32 模拟剪贴板（中文换行与空串 UTF-16LE 往返、占锁重试、失败 GlobalFree、64 位签名校验、wait 等到新文本/超时/SafetyStopError 立即中止）；mock OCR 后端验证四点框/ROI/过滤/排序/拼接与缺依赖报错，另含真实 RapidOCR 合成 "TEST 123" 推理冒烟；已在 Sleipnir 环境执行 `pytest -q`：**222 passed**
+
 ## 正在进行
-- Slice 5B win_snap 桌面围墙内容捕手已编写，待本地 pytest 与 Odin/Heimdall 实机联调（本地 pytest 已通过，待实机联调）
-- （前序）Slice 3B 火炬2血量/小地图寻路与防卡墙已编写，待离线真图干跑与实机验收
+- Slice 6A 模板匹配、Win32 剪贴板与 RapidOCR 能力包已编写，待 pytest 验收后进入 Slice 6B google_ai（本地 `pytest -q` 已实跑 222 passed 全绿）
+- （前序）Slice 5B win_snap 桌面围墙内容捕手已编写，待 Odin/Heimdall 实机联调
 
 ## 下一步
-- 本机启动 Odin（127.0.0.1:8700）与视觉模型后，实机验证 `python -m targets.win_snap.app --title <窗口关键词>` 与 `python -m cli run --task win_snap --title <窗口关键词>`（前台切换延时、VLM 提取质量、Muninn 入库及 Muninn 断网入队后 `python -m cli flush-pending` 补推）
+- 进入 Slice 6B `google_ai` 能力包开发（严格按单切片推进）
+- （前序）本机启动 Odin（127.0.0.1:8700）与视觉模型后，实机验证 `python -m targets.win_snap.app --title <窗口关键词>` 与 `python -m cli run --task win_snap --title <窗口关键词>`（前台切换延时、VLM 提取质量、Muninn 入库及 Muninn 断网入队后 `python -m cli flush-pending` 补推）
 - （前序）用 `datasets/torchlight2/raw` 真实截图执行 `python -m targets.torchlight2.app --mode dryrun --frames datasets/torchlight2/raw` 人工检查叠加图；实机《火炬之光2》窗口化验证血球喝药、脱困与急停
 
 ## 暂缓记录（不要现在做）
