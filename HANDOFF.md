@@ -1,8 +1,8 @@
 # Sleipnir 项目交接单
 
 ## 当前阶段
-- **当前切片**：Slice 3B：《火炬之光2》血量感知 + 小地图寻路与防卡墙闭环
-- **当前状态**：Slice 3B 火炬2血量/小地图寻路与防卡墙已编写，待离线真图干跑与实机验收
+- **当前切片**：Slice 5A：`odin_bridge` 通信能力包 + Heimdall 非交互 CLI 外壳
+- **当前状态**：Slice 5A odin_bridge 与 Heimdall CLI 外壳已编写，待本地 pytest 与 Odin 联调验真
 - **运行环境**：Windows + Conda `Sleipnir` (Python 3.11) + RTX 3060 Laptop 6GB
 
 ## 已完成
@@ -49,14 +49,21 @@
   - `targets/torchlight2/states.py`：`build_explore_states` 单宏观状态 `explore` 挂 `PriorityArbiter`：priority=100 `low_hp_potion`（低血且冷却结束按喝药键）、priority=80 `unstuck_escape`（已发移动动作且连续 `stuck_trigger_frames` 帧位移 < `stuck_shift_px` 时封锁当前及左右邻扇区并选脱困点）、priority=10 `minimap_explore`（小地图选点点击）；`draw_torchlight_debug` 叠加血量百分比、小地图圆环、移动箭头与命中规则名
   - `targets/torchlight2/app.py`：`run_torchlight2(mode, frames_dir, title, max_ticks, output_dir)`：dryrun 强制 `exclusive_desktop=False` 并以 `ReplayFrameSource` + `DryRunInputPort` + `HybridRunner` 干跑，落盘 `dryrun_complete`；live 按 manifest 独占锁 + `ScreenFrameSource` + `Viewport` + `Win32InputPort` + `SafetyGuard`（F12 急停）；CLI 支持 `--mode/--frames/--title/--max-ticks/--output`
   - 离线单测 `tests/test_torchlight2_core.py`：手算血量三态（全红 >=0.95、下半红 ~0.5、全黑 <=0.05）、平移 (dx=6, dy=0) 相位相关位移 [5.0, 7.0] 与同帧 <=0.2、右侧扇区选中与连续静态帧触发 `unstuck_escape` 且封锁 0/1/11 并切换目标点、6 张合成帧 dryrun 冒烟校验 `summary.json` reason/count 与 6 张调试 PNG 且不产生桌面锁文件
+- Slice 5A（仅新增 `capabilities/odin_bridge/`、根目录 `cli.py`、`tests/test_odin_bridge.py`、`tests/test_cli.py` 并更新本交接单；未修改 `contracts.py`、`core/`、其他能力包与 `targets/`；核对确认 `core/safety.py` 默认急停键已为 F9 (`0x78`)，未改 `core/`；未执行 pip/git）：
+  - `capabilities/odin_bridge/`：`deps.txt`（httpx）、`models.py`（异常族 `OdinBridgeError`/`OdinOfflineError`/`OdinApiError(status_code, code, message)`；不可变 `IngestRecord`（`to_payload()` 强制 `source_app="sleipnir"` 且不携带非空 `attachments`）、`IngestResult`、`VisionResult`）；`queue.py`（`PendingIngestQueue` UTF-8 JSON 原子落盘、文件名时间戳+短随机串排序、`flush` 遇 `created/duplicate` 删文件、遇 `OdinOfflineError` 立即中止保留文件并返回 `total/pushed/duplicate/failed/remaining`）
+  - `client.py`：`OdinClient`（`httpx.Client(..., trust_env=False, timeout=...)` 强制绕过 Windows 本地代理，支持 context manager/close）：`health()`（3s 短超时、异常返回 False）、`mimir_exists()`（兼容 list / `existing` / `exists`）、`ingest()`（发送前二次剔除 `attachments`、强制 `source_app="sleipnir"`；网络/超时/5xx 且 `fallback_to_queue=True` 时入队返回 `status="queued"`，4xx 直抛 `OdinApiError` 不入队）、`flush_pending()`、`chat_text()`（校验 `content` 为 `str`，走 `/api/huginn/chat` 三段式信封）、`chat_vision()`（严格走 `/v1/chat/completions`，Header `Authorization: Bearer <caller>`，`model="vision"` 多模态 `text`+`image_url` data URI 数组，不传 tools/json_mode，按原生 OpenAI JSON 解析并按 `{"error":...}` 抛 `OdinApiError`）
+  - 根目录 `cli.py`（Heimdall 非交互外壳）：argparse 子命令 `list-tasks`、`flush-pending [--odin-url/--queue-dir]`、`run --task ... [--dry-run/--title/--delay/--odin-url/--max-ticks/--json]`；预留 `register_task` 与 `TASK_REGISTRY` 供 5B 挂载 `win_snap`，5A 接入 `demo_replay` 零风险干跑任务；退出码 0 正常 / 2 `SafetyStopError`（提示 F9 急停）/ 1 参数或运行异常（无满屏 Traceback）；全程无 `input()`、强制 UTF-8、精简单行摘要（远低于 16KB 截断）
+  - 离线单测：`tests/test_odin_bridge.py`（`httpx.MockTransport` 全离线，覆盖 `trust_env=False`、附件防呆、`created/duplicate`、断网入队与恢复补推、5xx 入队、400 不入队、`chat_vision` 协议头/body/原生解析与错误格式、`chat_text`、`mimir_exists`、`health`）与 `tests/test_cli.py`（干跑摘要 <2KB、未知任务返回 1、F9 急停返回 2、空队列 flush 返回 0）
 
 ## 正在进行
-- Slice 3B 火炬2血量/小地图寻路与防卡墙已编写，待离线真图干跑与实机验收
+- Slice 5A odin_bridge 与 Heimdall CLI 外壳已编写，待本地 pytest 与 Odin 联调验真
+- （前序遗留）Slice 3B 火炬2血量/小地图寻路与防卡墙已编写，待离线真图干跑与实机验收
 
 ## 下一步
-- 本地执行 `conda run --no-capture-output -n Sleipnir pytest -q --basetemp runs/pytest_tmp_s3b -p no:cacheprovider` 确认全绿（含 `tests/test_boundaries.py` 门禁）
-- 用 `datasets/torchlight2/raw` 真实截图执行 `python -m targets.torchlight2.app --mode dryrun --frames datasets/torchlight2/raw` 人工检查血量百分比、调试箭头与小地图圆环叠加图
-- 实机《火炬之光2》1280×720 窗口化下执行 `python -m targets.torchlight2.app --mode live --title Torchlight --max-ticks 100`，验证血球低血喝药、墙边脱困与 F12 急停
+- 本地执行 `conda run --no-capture-output -n Sleipnir pytest -q` 确认全绿（含 `tests/test_boundaries.py` 门禁）
+- 本机启动 Odin（127.0.0.1:8700）后，验证 `python -m cli flush-pending` 补推与 `OdinClient.health/mimir_exists/chat_text/chat_vision` 真实链路联调
+- Slice 5B 通过 `cli.register_task("win_snap", ...)` 挂载 `win_snap` 任务（业务落地时需在对应 `targets/<name>/manifest.yaml` 的 `requires` 声明 `odin_bridge`）
+- （前序）用 `datasets/torchlight2/raw` 真实截图执行 `python -m targets.torchlight2.app --mode dryrun --frames datasets/torchlight2/raw` 人工检查叠加图；实机《火炬之光2》窗口化验证血球喝药、脱困与急停
 
 ## 暂缓记录（不要现在做）
 - 暂不在 `targets/torchlight2/` 内接入 YOLO 权重与识门/宝箱/精英逻辑（留到 Slice 3C）
