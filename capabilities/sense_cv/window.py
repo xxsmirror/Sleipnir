@@ -36,6 +36,12 @@ def _load_user32() -> ctypes.WinDLL:
     user32.GetClientRect.restype = wintypes.BOOL
     user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
     user32.ClientToScreen.restype = wintypes.BOOL
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user32.SetForegroundWindow.restype = wintypes.BOOL
     return user32
 
 
@@ -102,3 +108,60 @@ def find_window_client_rect(title_keyword: str) -> tuple[str, Rect]:
     raise WindowNotFoundError(
         f"未找到标题包含 {title_keyword!r} 的可见且未最小化窗口"
     )
+
+
+def _client_rect_from_hwnd(user32: ctypes.WinDLL, hwnd: int) -> tuple[str, Rect]:
+    """读取指定窗口句柄的完整标题与物理客户区 Rect，无效尺寸抛 WindowNotFoundError。"""
+    title = _get_window_text(user32, hwnd)
+    client = wintypes.RECT()
+    if not user32.GetClientRect(hwnd, ctypes.byref(client)):
+        raise WindowNotFoundError(f"无法读取窗口客户区尺寸（hwnd={hwnd}）")
+    width = int(client.right - client.left)
+    height = int(client.bottom - client.top)
+    if width <= 0 or height <= 0:
+        raise WindowNotFoundError(
+            f"窗口客户区尺寸无效（{width}x{height}，hwnd={hwnd}）"
+        )
+    origin = wintypes.POINT(x=0, y=0)
+    if not user32.ClientToScreen(hwnd, ctypes.byref(origin)):
+        raise WindowNotFoundError(f"ClientToScreen 失败（hwnd={hwnd}）")
+    return title, Rect(x=int(origin.x), y=int(origin.y), width=width, height=height)
+
+
+def get_foreground_window_client_rect() -> tuple[str, Rect]:
+    """获取当前前台焦点窗口的 (完整标题, 物理客户区 Rect)；无有效窗口时抛 WindowNotFoundError。"""
+    enable_dpi_awareness()
+    user32 = _load_user32()
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        raise WindowNotFoundError("当前不存在前台焦点窗口（GetForegroundWindow 返回空）")
+    return _client_rect_from_hwnd(user32, int(hwnd))
+
+
+def activate_window(title_keyword: str) -> tuple[str, Rect]:
+    """查找标题包含 title_keyword 的可见窗口，尽力恢复并前置后返回 (完整标题, 物理客户区 Rect)。"""
+    if not isinstance(title_keyword, str) or not title_keyword.strip():
+        raise ValueError(f"title_keyword 必须是非空字符串，实际为 {title_keyword!r}")
+    enable_dpi_awareness()
+    user32 = _load_user32()
+    keyword = title_keyword.lower()
+    found: list[int] = []
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def _callback(hwnd: int, _lparam: int) -> bool:
+        if user32.IsWindowVisible(hwnd):
+            title = _get_window_text(user32, hwnd)
+            if keyword in title.lower():
+                found.append(int(hwnd))
+                return False
+        return True
+
+    user32.EnumWindows(callback_type(_callback), 0)
+    if not found:
+        raise WindowNotFoundError(f"未找到标题包含 {title_keyword!r} 的可见窗口")
+    hwnd = found[0]
+    _SW_RESTORE = 9
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, _SW_RESTORE)
+    user32.SetForegroundWindow(hwnd)
+    return _client_rect_from_hwnd(user32, hwnd)

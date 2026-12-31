@@ -1,0 +1,10 @@
+odin_base_url: "http://127.0.0.1:8700"
+capture_backend: "dxcam"
+default_delay_sec: 3.0         # 未指定 --title 时给用户从 Heimdall 切窗口的延时
+title_activate_delay_sec: 0.6  # 指定 --title 前置窗口后的画面稳定延时
+max_image_edge: 1600           # 传给 VLM 前的等比长边上限，保证文字清晰且体积可控
+vision_max_tokens: 1500
+vision_temperature: 0.2
+default_tags: ["win_snap", "desktop"]
+output_dir: "runs/win_snap"
+pending_queue_dir: "runs/odin_pending"

@@ -1,8 +1,8 @@
 # Sleipnir 项目交接单
 
 ## 当前阶段
-- **当前切片**：Slice 5A：`odin_bridge` 通信能力包 + Heimdall 非交互 CLI 外壳
-- **当前状态**：Slice 5A odin_bridge 与 Heimdall CLI 外壳已编写，待本地 pytest 与 Odin 联调验真
+- **当前切片**：Slice 5B：`targets/win_snap` 桌面围墙内容捕手 + Heimdall CLI 挂载
+- **当前状态**：Slice 5B win_snap 桌面围墙内容捕手已编写，待本地 pytest 与 Odin/Heimdall 实机联调（注：本地 pytest 已实跑 207 passed 全绿，待 Odin/Heimdall 实机链路联调）
 - **运行环境**：Windows + Conda `Sleipnir` (Python 3.11) + RTX 3060 Laptop 6GB
 
 ## 已完成
@@ -55,14 +55,20 @@
   - 根目录 `cli.py`（Heimdall 非交互外壳）：argparse 子命令 `list-tasks`、`flush-pending [--odin-url/--queue-dir]`、`run --task ... [--dry-run/--title/--delay/--odin-url/--max-ticks/--json]`；预留 `register_task` 与 `TASK_REGISTRY` 供 5B 挂载 `win_snap`，5A 接入 `demo_replay` 零风险干跑任务；退出码 0 正常 / 2 `SafetyStopError`（提示 F9 急停）/ 1 参数或运行异常（无满屏 Traceback）；全程无 `input()`、强制 UTF-8、精简单行摘要（远低于 16KB 截断）
   - 离线单测：`tests/test_odin_bridge.py`（`httpx.MockTransport` 全离线，覆盖 `trust_env=False`、附件防呆、`created/duplicate`、断网入队与恢复补推、5xx 入队、400 不入队、`chat_vision` 协议头/body/原生解析与错误格式、`chat_text`、`mimir_exists`、`health`）与 `tests/test_cli.py`（干跑摘要 <2KB、未知任务返回 1、F9 急停返回 2、空队列 flush 返回 0）
 
+- Slice 5B（增量补齐 `sense_cv/window.py` 两个纯 Win32 工具并在 `sense_cv/__init__.py` 导出，新增 `targets/win_snap/`、挂载 `cli.py` 并更新本交接单；未修改 `contracts.py`、`core/`、`odin_bridge` 与无关能力包/targets，未执行 pip/git）：
+  - `capabilities/sense_cv/window.py`：`get_foreground_window_client_rect()`（GetForegroundWindow + GetWindowTextW + GetClientRect + ClientToScreen，宽高<=0 或空句柄抛 `WindowNotFoundError`）、`activate_window(title_keyword)`（可见窗口标题子串匹配，最小化时 `ShowWindow(SW_RESTORE)` 并尽力 `SetForegroundWindow`，返回最新物理客户区 Rect）
+  - `targets/win_snap/`：`manifest.yaml`（`exclusive_desktop: true`，requires 仅 `sense_cv` / `odin_bridge`）、`config.yaml`（Odin 地址、dxcam 后端、默认/前置延时 3.0s/0.6s、VLM 长边上限 1600、max_tokens 1500、temperature 0.2、默认标签、截图与待补推目录全部外置）
+  - `targets/win_snap/parser.py`：`build_vision_prompt`（紧凑 JSON 提示词）、`parse_vision_output`（剥离 ```json 代码块/首尾杂文解析，tags 去重清洗、extra_meta 仅留扁平基础类型，非 JSON 平滑降级 `parse_fallback=True`）、`resize_for_vision`（INTER_AREA 等比缩放不拉伸）
+  - `targets/win_snap/app.py`：不可变 `WinSnapSummary`；`run_win_snap`（dry_run 或本地 `--image` 不占桌面锁；0.1s 切片延时逐片 `safety.check()` F9 急停；先缩放编码 PNG 计算 sha256 落盘 `runs/win_snap/<时间戳>_<hash8>/capture.png` 再调 VLM/Muninn；`chat_vision` 走 `/v1/chat/completions` Bearer sleipnir model=vision；`IngestRecord` source_uri 为 `sleipnir://win_snap/<sha256前16位>` 且不含 attachments；离线入队返回 `status="queued"`；支持 `client/capturer/sleeper/safety` 全注入离线单测；模块 CLI `python -m targets.win_snap.app`）
+  - 根目录 `cli.py`：`register_task("win_snap", ...)`（处理器内部延迟 import），`run` 新增 `--image` 参数，`--delay` 未指定时交由 `win_snap` 配置默认值；退出码 0（ok/duplicate/queued/dry_run）/ 2（F9 急停）/ 1（vision 离线、窗口未找到等异常），单行精简 UTF-8 摘要含 item_id/ingest_status/screenshot_path
+  - 离线单测 `tests/test_win_snap.py`（全离线 `httpx.MockTransport` + 合成 PNG，覆盖解析/缩放/实机协议断言/断网入队/dry_run 零 HTTP/capturer 延时切片/F9 急停/CLI 退出码）；已在 Sleipnir 环境执行 `pytest -q`：**207 passed**，`python -m cli list-tasks` 输出 `demo_replay, win_snap`
+
 ## 正在进行
-- Slice 5A odin_bridge 与 Heimdall CLI 外壳已编写，待本地 pytest 与 Odin 联调验真
-- （前序遗留）Slice 3B 火炬2血量/小地图寻路与防卡墙已编写，待离线真图干跑与实机验收
+- Slice 5B win_snap 桌面围墙内容捕手已编写，待本地 pytest 与 Odin/Heimdall 实机联调（本地 pytest 已通过，待实机联调）
+- （前序）Slice 3B 火炬2血量/小地图寻路与防卡墙已编写，待离线真图干跑与实机验收
 
 ## 下一步
-- 本地执行 `conda run --no-capture-output -n Sleipnir pytest -q` 确认全绿（含 `tests/test_boundaries.py` 门禁）
-- 本机启动 Odin（127.0.0.1:8700）后，验证 `python -m cli flush-pending` 补推与 `OdinClient.health/mimir_exists/chat_text/chat_vision` 真实链路联调
-- Slice 5B 通过 `cli.register_task("win_snap", ...)` 挂载 `win_snap` 任务（业务落地时需在对应 `targets/<name>/manifest.yaml` 的 `requires` 声明 `odin_bridge`）
+- 本机启动 Odin（127.0.0.1:8700）与视觉模型后，实机验证 `python -m targets.win_snap.app --title <窗口关键词>` 与 `python -m cli run --task win_snap --title <窗口关键词>`（前台切换延时、VLM 提取质量、Muninn 入库及 Muninn 断网入队后 `python -m cli flush-pending` 补推）
 - （前序）用 `datasets/torchlight2/raw` 真实截图执行 `python -m targets.torchlight2.app --mode dryrun --frames datasets/torchlight2/raw` 人工检查叠加图；实机《火炬之光2》窗口化验证血球喝药、脱困与急停
 
 ## 暂缓记录（不要现在做）

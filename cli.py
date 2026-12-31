@@ -49,6 +49,25 @@ def _demo_replay_handler(args: argparse.Namespace) -> str:
 register_task("demo_replay", _demo_replay_handler)
 
 
+def _win_snap_handler(args: argparse.Namespace) -> str:
+    """win_snap 桌面内容捕手：按需延迟导入业务入口，返回单行精简摘要。"""
+    from targets.win_snap.app import run_win_snap
+
+    image_arg = getattr(args, "image", None)
+    delay_arg = args.delay if args.delay and args.delay > 0 else None
+    summary = run_win_snap(
+        dry_run=bool(args.dry_run),
+        title=args.title,
+        delay_sec=delay_arg,
+        odin_url=args.odin_url,
+        image_path=Path(image_arg) if image_arg else None,
+    )
+    return summary.detail
+
+
+register_task("win_snap", _win_snap_handler)
+
+
 def _force_utf8(stream: Any) -> None:
     reconfigure = getattr(stream, "reconfigure", None)
     if callable(reconfigure):
@@ -76,6 +95,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--delay", type=float, default=0.0, help="循环间隔秒数")
     p_run.add_argument("--odin-url", default="http://127.0.0.1:8700")
     p_run.add_argument("--max-ticks", type=int, default=None, help="最大循环轮数")
+    p_run.add_argument("--image", default=None, help="本地图片路径（跳过截屏直接处理）")
     p_run.add_argument("--json", action="store_true", help="输出单段 JSON 摘要")
     return parser
 

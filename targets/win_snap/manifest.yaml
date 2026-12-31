@@ -1,0 +1,7 @@
+name: win_snap
+version: "0.1.0"
+exclusive_desktop: true
+logical_size: [1280, 720]
+requires:
+  - sense_cv
+  - odin_bridge
